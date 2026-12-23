@@ -154,7 +154,7 @@ class Guard {
 1. **Layer 1 – config boundaries**: readOnly → refuse (`PTERODACTYL_READ_ONLY`). server not in allowedServers → refuse (`PTERODACTYL_ALLOWED_SERVERS`). kind delete/backup_delete && !allowDelete → refuse (`PTERODACTYL_ALLOW_DELETE`). powerSignal kill && !allowKill → refuse (`PTERODACTYL_ALLOW_KILL`). any path matches protectedPaths (minimatch, after normalising `./`, leading `/`, and `..` — a path containing `..` is refused outright) → refuse naming the path and `PTERODACTYL_PROTECTED_PATHS`. mutation count ≥ maxMutations → refuse (`PTERODACTYL_MAX_MUTATIONS`).
 2. **Layer 4 – blast radius**: fileCount > 10 → refuse. kind power && last power action < 30 s ago → refuse naming seconds remaining. (Counted per process.)
 3. **dry_run** → return `{action:'dry_run', preview}` with no side effects, no count increment, still audited with outcome `dry_run`.
-4. **Layer 2 – confirmation** (only if `destructive`): if client supports elicitation → elicit yes/no with the preview; decline/cancel → refused (audited `outcome:'declined'`). Else token flow: no token → mint token bound to `sha256(tool + server + canonicalJSON(args))`, return `needs_confirmation`. Token present → verify (exists, not expired, not used, hash matches) else refuse with a specific reason (`expired`, `already used`, `arguments differ from preview`, `unknown token`); consume it.
+4. **Layer 2 – confirmation** (only if `destructive`): if client supports elicitation → elicit a required `approve`/`decline` choice with the preview and a fresh request ID; decline/cancel → refused (audited `outcome:'declined'`). Else token flow: no token → mint token bound to `sha256(tool + server + canonicalJSON(args))`, return `needs_confirmation`. Token present → verify (exists, not expired, not used, hash matches) else refuse with a specific reason (`expired`, `already used`, `arguments differ from preview`, `unknown token`); consume it.
 5. **Layer 3 – auto backup** (only if `wantsAutoBackup && config.autoBackup`): call `createBackup(server, "pre-<tool>-<ISO ts>")`. Failure → refuse with "auto-backup failed: … Set PTERODACTYL_AUTO_BACKUP=false to proceed without one (not recommended)". Success → carry `backupId`.
 6. Increment mutation counter, record power timestamp if kind power, return `proceed` with `commit()` which appends the audit line (`outcome: 'success' | 'error'`).
 
@@ -168,7 +168,7 @@ Which mutations are `destructive` (need confirmation): `ptero_delete_file`, `pte
 
 ```ts
 class Confirmation {
-  constructor(opts: { server: McpServer; now?: () => number; ttlMs?: number /* 120_000 */; random?: () => string })
+  constructor(opts: { server: McpServer; now?: () => number; ttlMs?: number /* 120_000 */; random?: () => string; requestId?: () => string })
   clientSupportsElicitation(): boolean
   elicit(preview, extra): Promise<'accepted'|'declined'|'cancelled'>
   mint(bindingHash: string): { token: string; expiresAt: number }

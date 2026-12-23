@@ -56,7 +56,7 @@ function harness(cfg: Partial<GuardConfig> = {}): Harness {
   const now = () => clock;
 
   let caps: Record<string, unknown> | undefined = {}; // no elicitation by default → token flow
-  let elicitResponse: ElicitInputResult = { action: 'accept', content: { confirm: true } };
+  let elicitResponse: ElicitInputResult = { action: 'accept', content: { decision: 'approve' } };
   const state = { elicitInputCalls: 0 };
   const stub: ElicitCapableServer = {
     server: {
@@ -638,6 +638,8 @@ describe('Layer 2 — elicitation', () => {
     h.setElicitResponse({ action: 'cancel' });
     const decision = asRefused(await h.guard.check(delReq));
     expect(decision.reason).toContain('dismissed');
+    // The client may have cancelled it unseen; don't tell the human they closed it.
+    expect(decision.reason).toContain('without showing it');
     expect(h.audit[0]!['outcome']).toBe('declined');
   });
 });

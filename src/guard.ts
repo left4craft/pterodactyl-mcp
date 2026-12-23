@@ -423,7 +423,9 @@ export class Guard {
           const reason =
             outcome === 'declined'
               ? `Refused: the operation was declined in the confirmation prompt.`
-              : `Refused: the confirmation prompt was dismissed without an answer.`;
+              : 'Refused: the confirmation prompt closed without an answer. It was dismissed, it ' +
+                'timed out, or the MCP client cancelled it without showing it; if no prompt ' +
+                "appeared, check the client's logs. Nothing was changed.";
           await emit('declined', { reason, confirmed_via: 'elicitation' });
           return { action: 'refused', reason };
         }

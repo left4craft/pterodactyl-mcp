@@ -464,6 +464,13 @@ the client doesn't support elicitation, the two-phase token flow above is the
 fallback — functionally equivalent, just surfaced as a normal tool response
 instead of a UI prompt.
 
+The form is a single required `approve` / `decline` choice, which clients can show as
+either a form or plain Approve/Decline buttons; only an explicit `approve` proceeds.
+Each prompt carries a unique request ID, so a client that remembers approvals by their
+text cannot reuse one for a later operation. If a call is refused because the prompt
+"closed without an answer" and you never saw one, the client cancelled it itself, so
+check the client's logs.
+
 **Power actions** are rate-limited to one per 30 seconds, to stop restart loops —
 a second power action inside that window is refused, naming the seconds
 remaining.

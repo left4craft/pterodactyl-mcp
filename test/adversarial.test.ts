@@ -107,7 +107,7 @@ function harness(
   let caps: Record<string, unknown> | undefined = {}; // token flow by default
   let elicitResponse: ElicitInputResult | (() => Promise<ElicitInputResult>) = {
     action: 'accept',
-    content: { confirm: true },
+    content: { decision: 'approve' },
   };
   const stub: ElicitCapableServer = {
     server: {
@@ -625,7 +625,7 @@ describe('adversarial: elicitation responses', () => {
   it('mints no token when elicitation is in play, so there is nothing to replay', async () => {
     const h = harness();
     h.enableElicitation();
-    h.setElicitResponse({ action: 'accept', content: { confirm: false } });
+    h.setElicitResponse({ action: 'accept', content: { decision: 'decline' } });
     await h.guard.check(destructive);
     expect(h.mints).toHaveLength(0);
     expect(h.confirmation.size).toBe(0);

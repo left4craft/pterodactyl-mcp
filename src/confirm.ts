@@ -23,7 +23,10 @@ export interface ElicitInputParams {
   message: string;
   requestedSchema: {
     type: 'object';
-    properties: Record<string, { type: 'boolean'; title?: string; description?: string }>;
+    properties: Record<
+      string,
+      { type: 'string'; enum: string[]; title?: string; description?: string }
+    >;
     required?: string[];
   };
 }
@@ -57,6 +60,10 @@ export type ConsumeResult =
   | { ok: false; reason: 'unknown' | 'expired' | 'used' | 'mismatch' };
 
 export const CONFIRMATION_TTL_MS = 120_000;
+
+/** The only elicitation answer that counts as approval. */
+const APPROVE = 'approve';
+const DECLINE = 'decline';
 
 interface TokenEntry {
   bindingHash: string;
@@ -97,8 +104,11 @@ function renderValue(value: unknown): string {
   }
 }
 
-/** Render an ElicitPreview as plain text a human can read in a confirmation dialog. */
-export function renderPreview(preview: ElicitPreview): string {
+/**
+ * Render an ElicitPreview as plain text a human can read in a confirmation dialog.
+ * `requestId`, when given, makes the text unique to one request (see `elicit`).
+ */
+export function renderPreview(preview: ElicitPreview, requestId?: string): string {
   const lines: string[] = [];
   lines.push('Confirm this operation on your Pterodactyl server.');
   lines.push('');
@@ -115,6 +125,10 @@ export function renderPreview(preview: ElicitPreview): string {
     lines.push('');
     lines.push('A backup will be taken automatically before this runs; if the backup fails the operation is aborted.');
   }
+  if (requestId !== undefined) {
+    lines.push('');
+    lines.push(`Request ID: ${requestId}`);
+  }
   lines.push('');
   lines.push('Proceed?');
   return lines.join('\n');
@@ -125,6 +139,7 @@ export class Confirmation {
   private readonly now: () => number;
   private readonly ttlMs: number;
   private readonly random: () => string;
+  private readonly requestId: () => string;
   private readonly tokens = new Map<string, TokenEntry>();
 
   constructor(opts: {
@@ -132,11 +147,13 @@ export class Confirmation {
     now?: () => number;
     ttlMs?: number;
     random?: () => string;
+    requestId?: () => string;
   }) {
     this.srv = opts.server;
     this.now = opts.now ?? (() => Date.now());
     this.ttlMs = opts.ttlMs ?? CONFIRMATION_TTL_MS;
     this.random = opts.random ?? (() => randomBytes(24).toString('base64url'));
+    this.requestId = opts.requestId ?? (() => randomBytes(4).toString('hex'));
   }
 
   /** True when the connected client declared the elicitation capability. */
@@ -152,6 +169,12 @@ export class Confirmation {
   /**
    * Ask the human, via the client, to approve `preview`.
    * Any transport/protocol failure is treated as 'cancelled' — never as approval.
+   *
+   * The form is one required approve/decline choice, not a checkbox: clients that render
+   * approvals as buttons cannot tick a required boolean on the user's behalf, and cancel
+   * the request without ever showing it. Each message carries a fresh request ID because
+   * some clients offer to remember an approval by its exact text, and two restarts, or two
+   * same-sized writes to one file, would otherwise read identically.
    */
   async elicit(preview: ElicitPreview, extra?: RequestExtra): Promise<ElicitOutcome> {
     let result: ElicitInputResult;
@@ -175,17 +198,18 @@ export class Confirmation {
     try {
       result = await Promise.race([
         this.srv.server.elicitInput({
-        message: renderPreview(preview),
+        message: renderPreview(preview, this.requestId()),
         requestedSchema: {
           type: 'object',
           properties: {
-            confirm: {
-              type: 'boolean',
-              title: 'Confirm',
-              description: 'Tick to run this operation. Leave unticked to cancel it.',
+            decision: {
+              type: 'string',
+              title: 'Decision',
+              description: 'Approve to run this operation. Decline to leave the server unchanged.',
+              enum: [APPROVE, DECLINE],
             },
           },
-          required: ['confirm'],
+          required: ['decision'],
           },
         }),
         bounded,
@@ -197,7 +221,7 @@ export class Confirmation {
     }
     switch (result?.action) {
       case 'accept':
-        return result.content?.confirm === true ? 'accepted' : 'declined';
+        return result.content?.decision === APPROVE ? 'accepted' : 'declined';
       case 'decline':
         return 'declined';
       case 'cancel':

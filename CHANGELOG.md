@@ -4,6 +4,20 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- Confirmation prompts now ask for an `approve` / `decline` choice instead of a required
+  checkbox. Clients that show approvals as buttons, such as T3 Code, could not fill in the
+  checkbox and cancelled every overwrite, delete, stop and restart without showing a prompt.
+- The refusal for an unanswered prompt no longer implies that the user dismissed it.
+
+### Security
+
+- Each confirmation prompt carries a unique request ID, so a client's "always allow"
+  option cannot approve a later operation whose preview reads the same.
+
 ## [0.1.0] - 2026-09-26
 
 First public release.

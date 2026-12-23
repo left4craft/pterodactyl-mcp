@@ -17,7 +17,7 @@ interface Stub {
 function stubServer(): Stub {
   const calls: ElicitInputParams[] = [];
   let caps: Record<string, unknown> | undefined = { elicitation: {} };
-  let response: ElicitInputResult | (() => never) = { action: 'accept', content: { confirm: true } };
+  let response: ElicitInputResult | (() => never) = { action: 'accept', content: { decision: 'approve' } };
   const srv: ElicitCapableServer = {
     server: {
       getClientCapabilities: () => caps,
@@ -155,22 +155,70 @@ describe('Confirmation.elicit', () => {
     autoBackup: true,
   };
 
-  it('maps accept + confirm=true to accepted and sends a flat boolean schema', async () => {
+  it('maps accept + decision=approve to accepted and sends a single-choice schema', async () => {
     const stub = stubServer();
     const { confirm } = makeConfirm({ stub });
     await expect(confirm.elicit(preview)).resolves.toBe('accepted');
     expect(stub.calls).toHaveLength(1);
     const schema = stub.calls[0]!.requestedSchema;
     expect(schema.type).toBe('object');
-    expect(schema.properties['confirm']).toMatchObject({ type: 'boolean', title: 'Confirm' });
-    expect(schema.required).toEqual(['confirm']);
+    expect(schema.properties['decision']).toMatchObject({
+      type: 'string',
+      title: 'Decision',
+      enum: ['approve', 'decline'],
+    });
+    expect(schema.required).toEqual(['decision']);
   });
 
-  it('maps accept + confirm=false to declined', async () => {
+  it.each([
+    ['an explicit decline', { decision: 'decline' }],
+    ['no content', undefined],
+    ['an empty form', {}],
+    ['a different case', { decision: 'APPROVE' }],
+    ['a boolean', { decision: true }],
+    ['the old checkbox field', { confirm: true }],
+  ])('maps accept with %s to declined', async (_label, content) => {
     const stub = stubServer();
     const { confirm } = makeConfirm({ stub });
-    stub.setResponse({ action: 'accept', content: { confirm: false } });
+    stub.setResponse({ action: 'accept', ...(content ? { content } : {}) });
     await expect(confirm.elicit(preview)).resolves.toBe('declined');
+  });
+
+  it('can be answered by a client that only has an Approve button', async () => {
+    // Button-only clients fill the form themselves: they pick an enum value that means
+    // "approve", and cancel unseen if any required field is left without a value. They
+    // will not tick a required boolean, which is how the old checkbox form failed.
+    const messages: string[] = [];
+    const buttonOnly: ElicitCapableServer = {
+      server: {
+        getClientCapabilities: () => ({ elicitation: {} }),
+        elicitInput: async ({ message, requestedSchema }) => {
+          const content: Record<string, unknown> = {};
+          for (const [name, field] of Object.entries(requestedSchema.properties)) {
+            const value = field.enum?.find((v) => /^(once|accept|approve|allow)$/i.test(v));
+            if (value !== undefined) content[name] = value;
+          }
+          if (requestedSchema.required?.some((name) => !(name in content))) {
+            return { action: 'cancel' };
+          }
+          messages.push(message);
+          return { action: 'accept', content };
+        },
+      },
+    };
+    const confirm = new Confirmation({ server: buttonOnly });
+    await expect(confirm.elicit(preview)).resolves.toBe('accepted');
+    expect(messages).toHaveLength(1);
+  });
+
+  it('gives identical operations different messages, so one approval cannot be replayed', async () => {
+    const stub = stubServer();
+    const confirm = new Confirmation({ server: stub.srv });
+    await confirm.elicit(preview);
+    await confirm.elicit(preview);
+    const [first, second] = stub.calls.map((c) => c.message);
+    expect(first).toMatch(/^Request ID: [0-9a-f]{8}$/m);
+    expect(second).not.toBe(first);
   });
 
   it('maps decline to declined and cancel to cancelled', async () => {
