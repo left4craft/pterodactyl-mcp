@@ -15,7 +15,10 @@ import { createHash, randomBytes } from 'node:crypto';
 export interface ElicitCapableServer {
   server: {
     getClientCapabilities(): { elicitation?: unknown } | undefined;
-    elicitInput(params: ElicitInputParams): Promise<ElicitInputResult>;
+    elicitInput(
+      params: ElicitInputParams,
+      options?: { timeout?: number; signal?: AbortSignal },
+    ): Promise<ElicitInputResult>;
   };
 }
 
@@ -197,21 +200,27 @@ export class Confirmation {
     });
     try {
       result = await Promise.race([
-        this.srv.server.elicitInput({
-        message: renderPreview(preview, this.requestId()),
-        requestedSchema: {
-          type: 'object',
-          properties: {
-            decision: {
-              type: 'string',
-              title: 'Decision',
-              description: 'Approve to run this operation. Decline to leave the server unchanged.',
-              enum: [APPROVE, DECLINE],
+        this.srv.server.elicitInput(
+          {
+            message: renderPreview(preview, this.requestId()),
+            requestedSchema: {
+              type: 'object',
+              properties: {
+                decision: {
+                  type: 'string',
+                  title: 'Decision',
+                  description:
+                    'Approve to run this operation. Decline to leave the server unchanged.',
+                  enum: [APPROVE, DECLINE],
+                },
+              },
+              required: ['decision'],
             },
           },
-          required: ['decision'],
-          },
-        }),
+          // Without these the SDK gives up after its own 60 s default, and an aborted call
+          // leaves its prompt on screen. Both make it tell the client to withdraw the prompt.
+          { timeout: this.ttlMs, ...(extra?.signal ? { signal: extra.signal } : {}) },
+        ),
         bounded,
       ]);
     } catch {

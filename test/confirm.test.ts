@@ -1,4 +1,8 @@
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { ElicitRequestSchema, type ElicitResult } from '@modelcontextprotocol/sdk/types.js';
 import {
   Confirmation,
   renderPreview,
@@ -282,6 +286,76 @@ describe('Confirmation.elicit', () => {
     const text = renderPreview({ tool: 't', server: 's', fields: { a: 1 } });
     expect(text).not.toContain('backup will be taken');
     expect(text).toContain('a: 1');
+  });
+});
+
+describe('Confirmation.elicit over the real MCP SDK', () => {
+  // The SDK gives every request its own 60 s timeout, which stubs cannot reproduce.
+  const preview = { tool: 'ptero_set_power_state', server: '1a2b3c4d', fields: { signal: 'restart' } };
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** A client whose user answers after `answerAfterMs`, or never. */
+  async function connect(answerAfterMs?: number) {
+    const server = new McpServer({ name: 'test', version: '0' });
+    const client = new Client(
+      { name: 'test-client', version: '0' },
+      { capabilities: { elicitation: { form: {} } } },
+    );
+    const state = { shown: 0, withdrawn: 0 };
+    client.setRequestHandler(ElicitRequestSchema, (_req, { signal }) => {
+      state.shown += 1;
+      signal.addEventListener('abort', () => {
+        state.withdrawn += 1;
+      });
+      return new Promise<ElicitResult>((resolve) => {
+        if (answerAfterMs === undefined) return;
+        setTimeout(() => resolve({ action: 'accept', content: { decision: 'approve' } }), answerAfterMs);
+      });
+    });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    // SDK 1.30.0 ignores cancellation of request ID 0, the first one sent. Use it up here.
+    await server.server.ping();
+    return { confirm: new Confirmation({ server }), state };
+  }
+
+  it('accepts an answer that takes longer than the SDK default of 60 s', async () => {
+    vi.useFakeTimers();
+    const { confirm } = await connect(90_000);
+    const outcome = confirm.elicit(preview);
+    await vi.advanceTimersByTimeAsync(90_000);
+    await expect(outcome).resolves.toBe('accepted');
+  });
+
+  it('cancels and withdraws the prompt once 120 s pass without an answer', async () => {
+    vi.useFakeTimers();
+    const { confirm, state } = await connect();
+    let outcome: string | undefined;
+    void confirm.elicit(preview).then((o) => {
+      outcome = o;
+    });
+    await vi.advanceTimersByTimeAsync(119_000);
+    expect(state).toEqual({ shown: 1, withdrawn: 0 });
+    expect(outcome).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(outcome).toBe('cancelled');
+    expect(state.withdrawn).toBe(1);
+  });
+
+  it('withdraws the prompt when the tool call is aborted', async () => {
+    vi.useFakeTimers();
+    const { confirm, state } = await connect();
+    const controller = new AbortController();
+    const outcome = confirm.elicit(preview, { signal: controller.signal });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(state).toEqual({ shown: 1, withdrawn: 0 });
+    controller.abort();
+    await expect(outcome).resolves.toBe('cancelled');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state.withdrawn).toBe(1);
   });
 });
 

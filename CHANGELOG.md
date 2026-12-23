@@ -12,6 +12,8 @@ All notable changes to this project are documented here. The format follows
   checkbox. Clients that show approvals as buttons, such as T3 Code, could not fill in the
   checkbox and cancelled every overwrite, delete, stop and restart without showing a prompt.
 - The refusal for an unanswered prompt no longer implies that the user dismissed it.
+- Confirmation prompts stay open for the documented 120 seconds. The MCP SDK's own default
+  was closing them after 60. Aborting the tool call now also withdraws its prompt.
 
 ### Security
 
